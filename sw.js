@@ -1,4 +1,4 @@
-const CACHE = 'scout-camp-v3';
+const CACHE = 'scout-camp-v4';
 const STATIC = ['/', '/index.html', '/manifest.json', '/icon.svg', '/icon-512.png'];
 
 self.addEventListener('install', e => {

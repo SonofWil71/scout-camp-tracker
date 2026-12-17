@@ -142,6 +142,14 @@
     .av-mia    { background: rgba(0,122,255,0.12); color: var(--blue); }
     .av-ava    { background: rgba(52,199,89,0.12);  color: #1A8F3C; }
     .av-shared { background: rgba(110,110,115,0.12); color: var(--text2); }
+    .av-p2     { background: rgba(255,149,0,0.14);  color: #B86A00; }
+    .av-p3     { background: rgba(175,82,222,0.14); color: #8A3AB9; }
+    .av-p4     { background: rgba(255,45,85,0.12);  color: #C8203F; }
+    .av-p5     { background: rgba(90,200,250,0.16); color: #1F7FA8; }
+    .stat-card.tappable { cursor: pointer; }
+    .stat-card.tappable:active { opacity: 0.6; }
+    .kind-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .report-photo-prev { max-width: 100%; max-height: 160px; border-radius: 10px; display: block; margin-top: 8px; }
     .person-stat { flex: 1; min-width: 0; }
     .person-name { font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; }
     .pct-pill {
@@ -424,7 +432,7 @@
 <div class="header">
   <div class="header-row">
     <h1>🏕️ Scout Camp</h1>
-    <button class="header-report" onclick="openReportSheet()" title="Report a problem">🐞 Report</button>
+    <button class="header-report" onclick="openReportSheet()" title="Send a problem, idea or question to Claude">🐞 Report</button>
     <div class="sync-area">
       <span class="pending-badge" id="pendingBadge" onclick="tapPending()" title="Tap to sync now"></span>
       <div class="sync-dot dot-orange" id="syncDot"></div>
@@ -480,21 +488,33 @@
   <button class="danger" onclick="bulkArchive()">Archive</button>
 </div>
 
-<div class="sheet-overlay" id="reportSheet">
+<div class="sheet-overlay" id="reportSheet" style="z-index:210">
   <div class="sheet-backdrop"></div>
   <div class="sheet-panel">
     <div class="sheet-handle"></div>
     <div class="sheet-head">
-      <div class="sheet-title">Report a problem</div>
+      <div class="sheet-title">Send to Claude</div>
       <button class="sheet-close" onclick="closeReportSheet()" aria-label="Close">✕</button>
     </div>
     <div class="add-field">
-      <div class="sheet-label">What went wrong?</div>
+      <div class="sheet-label">What kind?</div>
+      <div class="kind-row" id="reportKinds"></div>
+    </div>
+    <div class="add-field">
+      <div class="sheet-label" id="reportTextLabel">What went wrong?</div>
       <textarea class="add-input" id="reportText" style="min-height:90px;resize:vertical" placeholder="e.g. I tapped Save and the photo disappeared"></textarea>
     </div>
+    <div class="add-field">
+      <div class="sheet-label">Screenshot or photo (optional)</div>
+      <button class="sheet-cam-btn" onclick="document.getElementById('reportPhotoInput').click()">📷 Add picture</button>
+      <button class="sheet-cam-del" id="reportPhotoDel" style="display:none" onclick="clearReportPhoto()">Remove</button>
+      <img class="report-photo-prev" id="reportPhotoPrev" style="display:none" alt="">
+      <input type="file" accept="image/*" id="reportPhotoInput" style="display:none">
+    </div>
     <div class="sheet-note" id="reportContext" style="margin-bottom:14px"></div>
-    <button class="btn-save" onclick="sendReport()">Send report</button>
-    <div class="sheet-note" style="margin-top:10px">This opens your mail / share sheet with the details, addressed to Dad. Add a screenshot if you have one.</div>
+    <button class="btn-save" id="reportSendBtn" onclick="sendReport()">Send to Claude</button>
+    <button class="sheet-cam-del" style="width:100%;margin-top:10px" onclick="shareReport()">Share another way (mail, messages, other AI)</button>
+    <div class="sheet-note" style="margin-top:10px">Send to Claude saves it in Notion for Claude to pick up. With no signal it waits on this phone and sends when you're back online.</div>
   </div>
 </div>
 
@@ -519,9 +539,7 @@
     </div>
     <div class="add-field">
       <div class="sheet-label">Assigned to</div>
-      <select class="add-input" id="addWho">
-        <option>Mia</option><option>Ava</option><option>Shared</option>
-      </select>
+      <select class="add-input" id="addWho" onchange="whoChanged(this)"></select>
     </div>
     <div class="add-field">
       <div class="sheet-label">Tags</div>
@@ -615,9 +633,7 @@
     <div class="add-row">
       <div class="sheet-field" style="flex:1">
         <div class="sheet-label">Assigned to</div>
-        <select class="sheet-select" id="sheetWho">
-          <option>Mia</option><option>Ava</option><option>Shared</option>
-        </select>
+        <select class="sheet-select" id="sheetWho" onchange="whoChanged(this)"></select>
       </div>
       <div class="sheet-field" style="flex:1">
         <div class="sheet-label">Category</div>
@@ -692,6 +708,7 @@
       <div class="sheet-photo-area" id="sheetPhotoArea"></div>
     </div>
     <button class="btn-save" onclick="saveSheet()">Save</button>
+    <button class="sheet-cam-btn" style="width:100%;margin-top:10px" onclick="openReportSheet()">🐞 Send to Claude about this item</button>
     <button class="sheet-cam-del" style="width:100%;margin-top:10px" onclick="archiveItem()">Archive item (remove from list)</button>
   </div>
 </div>
@@ -715,7 +732,7 @@ let pendingPhotoId   = null;
 let photoCache       = {};
 let photoCacheLoaded = false;
 let _photoDB         = null;
-const APP_VERSION    = 'v5-s05';
+const APP_VERSION    = 'v6-p5';
 
 // ── Notion property extractor ─────────────────
 function prop(page, name) {
@@ -928,7 +945,9 @@ async function flushQueue() {
   for (const op of a) {
     if (authFail) { remaining.push(op); continue; }
     try {
-      const r = op.kind === 'photo' ? await flushPhoto(op.itemId) : await pushWrite(op.pageId, op.properties);
+      const r = op.kind === 'photo'  ? await flushPhoto(op.itemId)
+              : op.kind === 'report' ? await flushReport(op)
+              : await pushWrite(op.pageId, op.properties);
       if (r === 'ok') continue;                     // synced — drop from queue
       if (r === 'rejected') {                       // server refuses — don't retry forever
         op.tries = (op.tries || 0) + 1;
@@ -1139,14 +1158,91 @@ function switchTab(tab) {
 // activity in Notion's "Tags" options and tagging one row makes it appear
 // everywhere here with no code change — same approach as knownDays().
 const BASE_TAGS = ['SR', 'JAM', '1Oak', 'Patrol'];
+// Markers you put on an item but which are never a trip pill of their own:
+// ALL = needed on every trip; SCOUT = needed on every scout camp, not family trips.
+const MARKER_TAGS = ['ALL', 'SCOUT'];
+// A family trip is a tag starting "Family: " (e.g. "Family: Melbourne").
+const FAMILY_PREFIX = 'Family: ';
+function isFamilyTag(t) { return typeof t === 'string' && t.indexOf(FAMILY_PREFIX) === 0; }
+function tagLabel(t) { return isFamilyTag(t) ? '🏠 ' + t.slice(FAMILY_PREFIX.length) : t; }
+// Trips started on this phone that have no items yet (kept until an item carries the tag).
+function extraTrips() { try { return JSON.parse(localStorage.getItem('extraTrips') || '[]'); } catch(e) { return []; } }
 function campTags() {
   const set = new Set(BASE_TAGS);
-  items.forEach(i => (i.tags || []).forEach(t => { if (t && t !== 'ALL') set.add(t); }));
-  return [...set];
+  items.forEach(i => (i.tags || []).forEach(t => { if (t && !MARKER_TAGS.includes(t)) set.add(t); }));
+  extraTrips().forEach(t => set.add(t));
+  // Scout camps first, then family trips.
+  const all = [...set];
+  return all.filter(t => !isFamilyTag(t)).concat(all.filter(isFamilyTag));
 }
-// Chips for the Add / Edit sheets — the same list plus ALL, the "every activity"
-// marker you assign to an item but which is never a filter pill on its own.
-function tagChipOptions() { return campTags().concat('ALL'); }
+// Chips for the Add / Edit sheets — the trip list plus the two markers.
+function tagChipOptions() { return campTags().concat(MARKER_TAGS); }
+function newFamilyTrip() {
+  const raw = prompt('Name of the family trip (for example Melbourne):');
+  const name = (raw || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+  if (!name) return;
+  const tag = FAMILY_PREFIX + name;
+  if (!campTags().includes(tag)) {
+    const list = extraTrips(); list.push(tag);
+    lsSet('extraTrips', JSON.stringify(list));
+  }
+  setTag(tag);
+  toast('Trip “' + name + '” started — tap + to add items to it');
+}
+
+// ── People ────────────────────────────────────
+// The people list comes from the data (whoever has items assigned), plus
+// anyone added on this phone who has no items yet. Shared always comes last.
+// Nothing here is hard-coded, so adding a person needs no code change.
+function extraPeople() { try { return JSON.parse(localStorage.getItem('extraPeople') || '[]'); } catch(e) { return []; } }
+function peopleList() {
+  const set = new Set();
+  items.forEach(i => { if (i.assignedTo && i.assignedTo !== 'Shared') set.add(i.assignedTo); });
+  extraPeople().forEach(p => set.add(p));
+  return [...set].sort((a, b) => a.localeCompare(b)).concat('Shared');
+}
+// People (Shared included) who have at least one item in this list.
+function peopleIn(arr) {
+  const have = new Set(arr.map(i => i.assignedTo));
+  return peopleList().filter(p => p === 'Shared' || have.has(p));
+}
+// Safe JS string for an inline onclick="…" attribute.
+function jsq(v) { return esc(JSON.stringify(String(v))); }
+function avatarClass(person) {
+  if (person === 'Shared') return 'av-shared';
+  const others = peopleList().filter(p => p !== 'Shared');
+  const cls = ['av-mia', 'av-ava', 'av-p2', 'av-p3', 'av-p4', 'av-p5'];
+  return cls[Math.max(0, others.indexOf(person)) % cls.length];
+}
+function fillWhoSelect(id, value) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const list = peopleList();
+  if (value && !list.includes(value)) list.splice(list.length - 1, 0, value);
+  el.innerHTML = list.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('') +
+    '<option value="__add__">+ Add a person…</option>';
+  el.value = value || list[0];
+  el.dataset.prev = el.value;
+}
+// Picking "+ Add a person…" asks for the name, then selects them.
+function whoChanged(el) {
+  if (el.value !== '__add__') { el.dataset.prev = el.value; return; }
+  const raw = prompt('Name of the person to add (for example Mum):');
+  const name = (raw || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+  const reserved = ['__add__', 'all', 'everyone', 'shared'];
+  if (!name || reserved.includes(name.toLowerCase())) {
+    el.value = el.dataset.prev || peopleList()[0];
+    if (name) alert('That name is already used by the app — please pick another.');
+    return;
+  }
+  const existing = peopleList().find(p => p.toLowerCase() === name.toLowerCase());
+  if (!existing) {
+    const list = extraPeople(); list.push(name);
+    lsSet('extraPeople', JSON.stringify(list));
+  }
+  fillWhoSelect(el.id, existing || name);
+  toast((existing || name) + ' added — save the item to keep them on the list');
+}
 let addTagsSel = new Set();
 let addPrepSel = new Set();
 let addIngrSel = new Set();
@@ -1159,14 +1255,17 @@ function openAddSheet(ctx) {
   document.getElementById('addNI').checked = false;
   document.getElementById('addQty').textContent = '1';
   document.getElementById('addVerdict').value = '';
-  addTagsSel = new Set(['SR']);
+  // New items go on the trip you're looking at.
+  addTagsSel = new Set([activeTag !== 'Everything' ? activeTag : (campTags()[0] || 'SR')]);
   addPrepSel = new Set();
   addIngrSel = new Set();
   const cat = document.getElementById('addCat');
   const who = document.getElementById('addWho');
-  if (ctx === 'menu')      { cat.value = 'Food';  who.value = (packPerson !== 'All' && packPerson) ? packPerson : 'Mia'; addPrepSel = new Set(['Pre-packed']); }
-  else if (ctx === 'gear') { cat.value = 'Gear';  who.value = 'Shared'; }
-  else                     { cat.value = 'Clothing'; who.value = (packPerson !== 'All') ? packPerson : 'Mia'; }
+  const firstPerson = peopleList()[0];
+  const defWho = (packPerson && packPerson !== 'All') ? packPerson : firstPerson;
+  if (ctx === 'menu')      { cat.value = 'Food';  fillWhoSelect('addWho', defWho); addPrepSel = new Set(['Pre-packed']); }
+  else if (ctx === 'gear') { cat.value = 'Gear';  fillWhoSelect('addWho', 'Shared'); }
+  else                     { cat.value = 'Clothing'; fillWhoSelect('addWho', defWho); }
   if (ctx === 'menu') {
     // Offer every known day, defaulting to the first one currently in view.
     const dsel = document.getElementById('addDay');
@@ -1220,7 +1319,7 @@ function closeAddSheet(force) {
 }
 function renderAddTags() {
   document.getElementById('addTags').innerHTML = tagChipOptions()
-    .map(t => `<div class="tag-chip${addTagsSel.has(t) ? ' on' : ''}" onclick="toggleAddTag('${t}')">${t}</div>`)
+    .map(t => `<div class="tag-chip${addTagsSel.has(t) ? ' on' : ''}" onclick="toggleAddTag(${jsq(t)})">${esc(tagLabel(t))}</div>`)
     .join('');
 }
 function toggleAddTag(t) { addTagsSel.has(t) ? addTagsSel.delete(t) : addTagsSel.add(t); renderAddTags(); }
@@ -1418,17 +1517,18 @@ function renderOverview() {
     return { n, done, p: n?Math.round(done/n*100):0, kg:(kg/1000).toFixed(1) };
   }
 
-  const mS  = pStats(view.filter(i=>i.assignedTo==='Mia'));
-  const aS  = pStats(view.filter(i=>i.assignedTo==='Ava'));
-  const shS = pStats(view.filter(i=>i.assignedTo==='Shared'));
+  // One card per person who has items on this trip (Shared always shows).
+  const people = peopleIn(view);
   const bar = p => p>=100?'bar-green':p>=60?'bar-orange':'bar-red';
 
-  function personCard(initials, label, avCls, st) {
-    return `<div class="person-card tappable" onclick="goToPacking('${label}')">
+  function personCard(person) {
+    const st = pStats(view.filter(i => i.assignedTo === person));
+    const initials = person === 'Shared' ? '⛺' : esc(person.charAt(0).toUpperCase());
+    return `<div class="person-card tappable" onclick="goToPacking(${jsq(person)})">
   <div class="person-card-header">
-    <div class="person-avatar ${avCls}">${initials}</div>
+    <div class="person-avatar ${avatarClass(person)}">${initials}</div>
     <div class="person-stat">
-      <div class="person-name">${label} <span class="pct-pill">${st.p}% packed</span></div>
+      <div class="person-name">${esc(person)} <span class="pct-pill">${st.p}% packed</span></div>
       <div class="person-meta">${st.n} items · ~${st.kg} kg</div>
     </div>
     <div style="color:var(--text3);font-size:22px;line-height:1;flex-shrink:0">›</div>
@@ -1439,53 +1539,50 @@ function renderOverview() {
 
   const critBanners = critical.map(i=>`<div class="alert-banner" onclick="openSheetById('${i.id}')">
   <strong>${esc(i.name)}</strong> — ${i.status}
-  <div style="font-size:11px;margin-top:3px;opacity:0.75">${i.assignedTo} · ${i.category}</div>
+  <div style="font-size:11px;margin-top:3px;opacity:0.75">${esc(i.assignedTo)} · ${i.category}</div>
 </div>`).join('');
 
   const otherMissing = missing.filter(i=>i.category!=='Safety').map(i=>`<div class="alert-banner" onclick="openSheetById('${i.id}')">
   <strong>${esc(i.name)}</strong>
-  <div style="font-size:11px;margin-top:3px;opacity:0.75">${i.assignedTo} · ${i.category}</div>
+  <div style="font-size:11px;margin-top:3px;opacity:0.75">${esc(i.assignedTo)} · ${i.category}</div>
 </div>`).join('');
 
+  const packRows = people.filter(p => p !== 'Shared');
   el.innerHTML = `
 ${tagFilterRow()}
 <div class="stat-grid">
-  <div class="stat-card">
+  <div class="stat-card tappable" onclick="goToPacking('All')">
     <div class="stat-num ${pct<50?'alert':pct<80?'warn':'good'}">${pct}%</div>
-    <div class="stat-label">Overall packed</div>
+    <div class="stat-label">Overall packed ›</div>
   </div>
-  <div class="stat-card">
+  <div class="stat-card tappable" onclick="goToPacking('All')">
     <div class="stat-num">${doneN}<span style="font-size:16px;font-weight:400;color:var(--text2)">/${total}</span></div>
-    <div class="stat-label">Items packed</div>
+    <div class="stat-label">Items packed ›</div>
   </div>
-  <div class="stat-card">
+  <div class="stat-card${missing.length?' tappable':''}" ${missing.length?`onclick="scrollToId('ov-missing')"`:''}>
     <div class="stat-num ${missing.length?'alert':'good'}">${missing.length||'✓'}</div>
-    <div class="stat-label">Missing items</div>
+    <div class="stat-label">Missing items${missing.length?' ›':''}</div>
   </div>
-  <div class="stat-card">
+  <div class="stat-card${critical.length?' tappable':''}" ${critical.length?`onclick="scrollToId('ov-critical')"`:''}>
     <div class="stat-num ${critical.length?'alert':'good'}">${critical.length||'✓'}</div>
-    <div class="stat-label">Critical unpacked</div>
+    <div class="stat-label">Critical unpacked${critical.length?' ›':''}</div>
   </div>
 </div>
-<div class="section-title">Mia's Pack</div>
-${personCard('M','Mia','av-mia',mS)}
-<div class="section-title">Ava's Pack</div>
-${personCard('A','Ava','av-ava',aS)}
+${packRows.map(p => `<div class="section-title">${esc(p)}'s Pack</div>${personCard(p)}`).join('')}
 <div class="section-title">Shared Gear</div>
-${personCard('⛺','Shared','av-shared',shS)}
+${personCard('Shared')}
 <div class="section-title">Packing record (save as PDF)</div>
 <div class="report-row">
-  <button class="report-btn" onclick="exportReport('Mia')">📄 Mia</button>
-  <button class="report-btn" onclick="exportReport('Ava')">📄 Ava</button>
+  ${people.map(p => `<button class="report-btn" onclick="exportReport(${jsq(p)})">📄 ${esc(p)}</button>`).join('')}
   <button class="report-btn" onclick="exportReport('Everyone')">📄 Everyone</button>
 </div>
-<div class="section-title">Start a fresh pack (${activeTag})</div>
+<div class="section-title">Start a fresh pack (${esc(tagLabel(activeTag))})</div>
 <div class="report-row">
-  <button class="report-btn" onclick="resetPacking('Mia')">↺ Reset Mia</button>
-  <button class="report-btn" onclick="resetPacking('Ava')">↺ Reset Ava</button>
+  ${people.map(p => `<button class="report-btn" onclick="resetPacking(${jsq(p)})">↺ Reset ${esc(p)}</button>`).join('')}
   <button class="report-btn" onclick="resetPacking('Everyone')">↺ Reset all</button>
 </div>
-${critBanners ? `<div class="section-title" style="color:var(--red)">⚠️ Critical unpacked</div>${critBanners}` : ''}
+${missing.length ? '<div id="ov-missing"></div>' : ''}
+${critBanners ? `<div class="section-title" id="ov-critical" style="color:var(--red)">⚠️ Critical unpacked</div>${critBanners}` : ''}
 ${otherMissing ? `<div class="section-title">Other missing</div>${otherMissing}` : ''}
 <div style="height:8px"></div>`;
 }
@@ -1497,12 +1594,14 @@ function renderPacking() {
   let pool   = items.filter(matchTag);
   if (packCat!=='All') pool = pool.filter(i=>i.category===packCat);
 
+  // Person pills: whoever has items on this trip, plus the one already picked.
+  const tripPool = items.filter(matchTag);
+  const pills = peopleIn(tripPool);
+  if (packPerson !== 'All' && !pills.includes(packPerson)) pills.splice(pills.length - 1, 0, packPerson);
+
   let content;
   if (packPerson==='All') {
-    const mia    = pool.filter(i=>i.assignedTo==='Mia');
-    const ava    = pool.filter(i=>i.assignedTo==='Ava');
-    const shared = pool.filter(i=>i.assignedTo==='Shared');
-    content = section('Mia',mia) + section('Ava',ava) + section('Shared',shared) ||
+    content = pills.map(p => section(esc(p), pool.filter(i => i.assignedTo === p))).join('') ||
       emptyState('🎒','No items','No items match the current filters.');
   } else {
     const f = pool.filter(i=>i.assignedTo===packPerson);
@@ -1512,11 +1611,15 @@ function renderPacking() {
   el.innerHTML = `
 ${tagFilterRow()}
 <div class="filter-row">
-  ${['All','Mia','Ava','Shared'].map(p=>`<div class="pill${packPerson===p?' active':''}" onclick="setPackPerson('${p}')">${p}</div>`).join('')}
+  ${['All'].concat(pills).map(p=>`<div class="pill${packPerson===p?' active':''}" onclick="setPackPerson(${jsq(p)})">${esc(p)}</div>`).join('')}
   ${selectButton()}
 </div>
 <div class="filter-row">
   ${cats.map(c=>`<div class="pill${packCat===c?' active':''}" onclick="setPackCat('${c}')">${c}</div>`).join('')}
+</div>
+<div class="report-row">
+  <button class="report-btn" onclick="exportReport(${jsq(packPerson==='All'?'Everyone':packPerson)})">📄 Save PDF${packPerson==='All'?'':' ('+esc(packPerson)+')'}</button>
+  <button class="report-btn" onclick="resetPacking(${jsq(packPerson==='All'?'Everyone':packPerson)})">↺ Reset${packPerson==='All'?' all':' '+esc(packPerson)}</button>
 </div>
 ${content}
 <div style="height:8px"></div>`;
@@ -1602,20 +1705,25 @@ ${pool.length ? pool.map(itemCard).join('') : emptyState('⛺','No shared gear',
 // ── Tag filter ────────────────────────────────
 // An item shows under a camp pill if it carries that camp's tag OR the ALL tag
 // (ALL = "needed at every activity" — toiletries, first aid, basic clothing).
+// SCOUT = needed at every scout camp, so it shows under every pill except family trips.
 function matchTag(item) {
   if (activeTag === 'Everything') return true;
   const t = item.tags || [];
-  return t.includes(activeTag) || t.includes('ALL');
+  return t.includes(activeTag) || t.includes('ALL') || (t.includes('SCOUT') && !isFamilyTag(activeTag));
 }
 function tagFilterRow() {
-  return `<div class="filter-row"><span class="filter-label">Camp</span>${campTags().concat('Everything')
-    .map(t => `<div class="pill tag${activeTag===t?' active':''}" onclick="setTag('${t}')">${t}</div>`)
-    .join('')}</div>`;
+  return `<div class="filter-row"><span class="filter-label">Trip</span>${campTags().concat('Everything')
+    .map(t => `<div class="pill tag${activeTag===t?' active':''}" onclick="setTag(${jsq(t)})">${esc(tagLabel(t))}</div>`)
+    .join('')}<div class="pill" onclick="newFamilyTrip()">+ Family trip</div></div>`;
 }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch(e){} }
 function setTag(t) { activeTag = t; lsSet('f_tag', t); renderAll(); }
 
 // Jump from an Overview person card straight to that person's Packing list.
+function scrollToId(id) {
+  const el = document.getElementById(id);
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 function goToPacking(person) {
   packPerson = person;
   lsSet('f_person', person);
@@ -1844,7 +1952,7 @@ function openSheetById(id) {
   // choice at creation (wrong meal slot, wrong child) can be fixed in the app.
   // setSelect keeps a value Notion already holds even if it isn't in our list,
   // so opening an item can never silently rewrite it to the first option.
-  setSelect('sheetWho', item.assignedTo || 'Shared');
+  fillWhoSelect('sheetWho', item.assignedTo || 'Shared');
   setSelect('sheetCat', item.category || 'Gear');
   setSelect('sheetDay', item.day || 'Day 1');
   setSelect('sheetMealSel', item.meal || 'Breakfast');
@@ -1916,7 +2024,7 @@ let sheetTagsSel = new Set();
 let sheetPrepSel = new Set();
 function renderSheetTags() {
   document.getElementById('sheetTags').innerHTML = tagChipOptions()
-    .map(t => `<div class="tag-chip${sheetTagsSel.has(t) ? ' on' : ''}" onclick="toggleSheetTag('${t}')">${t}</div>`)
+    .map(t => `<div class="tag-chip${sheetTagsSel.has(t) ? ' on' : ''}" onclick="toggleSheetTag(${jsq(t)})">${esc(tagLabel(t))}</div>`)
     .join('');
 }
 function toggleSheetTag(t) { sheetTagsSel.has(t) ? sheetTagsSel.delete(t) : sheetTagsSel.add(t); renderSheetTags(); }
@@ -2041,7 +2149,7 @@ async function saveSheet() {
 
 // ── Packing record (print → PDF) ──────────────
 function exportReport(person) {
-  const camp = activeTag === 'Everything' ? 'All camps' : activeTag;
+  const camp = activeTag === 'Everything' ? 'All trips' : tagLabel(activeTag);
   let view = items.filter(matchTag);
   if (person !== 'Everyone') view = view.filter(i => i.assignedTo === person);
   const now = new Date().toLocaleString('en-AU', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' });
@@ -2068,8 +2176,8 @@ function exportReport(person) {
     ? `<div class="pr-sec${alert ? ' alert' : ''}">${label} (${arr.length})</div>${arr.map(prItem).join('')}` : '';
 
   document.getElementById('printArea').innerHTML = `
-    <div class="pr-h1">${person === 'Everyone' ? 'Mia &amp; Ava' : esc(person)} — packing record</div>
-    <div class="pr-meta">${camp} · generated ${now}</div>
+    <div class="pr-h1">${person === 'Everyone' ? 'Everyone' : esc(person)} — packing record</div>
+    <div class="pr-meta">${esc(camp)} · generated ${now}</div>
     <div class="pr-stats">Packed: ${packed.length} of ${view.length} &nbsp;·&nbsp; Missing: ${missing.length} &nbsp;·&nbsp; Approx weight packed: ${kg} kg</div>
     ${sec('Packed &amp; confirmed', packed)}
     ${sec('Missing', missing, true)}
@@ -2077,17 +2185,30 @@ function exportReport(person) {
   window.print();
 }
 
-// ── Bug report (R4) ───────────────────────────
-// Captures where the user was + app state, then hands off via the native share
-// sheet (or mail) to Dad. Upgrade path: POST to an api/report.js → Notion "Bug
-// reports" DB once that DB + a scoped connection exist (needs Vercel/Notion setup).
+// ── Send to Claude (Phase 5) ──────────────────
+// Like the F&I app's "Send to an AI agent": each send becomes one row in the
+// Notion "Scout Camp reports" inbox (via api/report.js) for Claude to pick up.
+// Captures where the user was + app state. With no signal the send waits in the
+// same on-device queue as edits. If the inbox isn't set up yet, falls back to
+// the share sheet so nothing is lost.
 const REPORT_TO = 'wilso1971@gmail.com';
+const REPORT_KINDS = ['Problem', 'Idea', 'Question'];
+const REPORT_PROMPTS = {
+  Problem:  ['What went wrong?', 'e.g. I tapped Save and the photo disappeared'],
+  Idea:     ['What would make it better?', 'e.g. a button to copy last camp\'s list'],
+  Question: ['What do you want to know?', 'e.g. how do I add a new camp?'],
+};
+let reportKind = 'Problem';
+let reportItemId = null;
+let reportPhoto = null;        // resized data URL, or null
 function captureContext() {
-  const item = editingId ? (items.find(i => i.id === editingId) || null) : null;
+  const id = reportItemId || editingId;
+  const item = id ? (items.find(i => i.id === id) || null) : null;
   return {
     tab: currentTab, camp: activeTag, day: selectedDays().join(', '),
     packPerson, packCat, gearCat,
     openItem: item ? item.name : null,
+    openItemId: item ? item.id : null,
     pending: queueGet().length, items: items.length,
     lastError: lastWriteError,
     schemaMissing: schemaMissing.length ? schemaMissing.join(', ') : null,
@@ -2095,27 +2216,54 @@ function captureContext() {
     ua: navigator.userAgent, viewport: innerWidth + 'x' + innerHeight,
   };
 }
+function renderReportKinds() {
+  document.getElementById('reportKinds').innerHTML = REPORT_KINDS
+    .map(k => `<div class="tag-chip${reportKind === k ? ' on' : ''}" onclick="setReportKind('${k}')">${k}</div>`).join('');
+  const pr = REPORT_PROMPTS[reportKind];
+  document.getElementById('reportTextLabel').textContent = pr[0];
+  document.getElementById('reportText').placeholder = pr[1];
+}
+function setReportKind(k) { reportKind = k; renderReportKinds(); }
 function openReportSheet() {
+  reportItemId = editingId;
+  reportKind = 'Problem';
   document.getElementById('reportText').value = '';
+  clearReportPhoto();
+  renderReportKinds();
   const c = captureContext();
   document.getElementById('reportContext').innerHTML =
-    'Auto-attached: tab <b>' + esc(c.tab) + '</b> · camp ' + esc(c.camp) +
+    'Auto-attached: tab <b>' + esc(c.tab) + '</b> · trip ' + esc(tagLabel(c.camp)) +
     (c.openItem ? ' · item “' + esc(c.openItem) + '”' : '') +
     ' · ' + c.pending + ' unsynced · ' + esc(c.version);
   document.getElementById('reportSheet').classList.add('open');
 }
-function closeReportSheet() { document.getElementById('reportSheet').classList.remove('open'); }
-function sendReport() {
-  const desc = document.getElementById('reportText').value.trim();
-  const c = captureContext();
-  const body =
-    'SCOUT CAMP TRACKER — BUG REPORT\n\n' +
-    'Problem: ' + (desc || '(none described)') + '\n\n' +
+function closeReportSheet() {
+  document.getElementById('reportSheet').classList.remove('open');
+  reportItemId = null;
+}
+async function setReportPhoto(file) {
+  if (!file) return;
+  reportPhoto = await resizeImage(file, 1200);
+  const img = document.getElementById('reportPhotoPrev');
+  img.src = reportPhoto; img.style.display = 'block';
+  document.getElementById('reportPhotoDel').style.display = 'inline-block';
+}
+function clearReportPhoto() {
+  reportPhoto = null;
+  const img = document.getElementById('reportPhotoPrev');
+  img.removeAttribute('src'); img.style.display = 'none';
+  document.getElementById('reportPhotoDel').style.display = 'none';
+}
+function reportIsOpen() { return document.getElementById('reportSheet').classList.contains('open'); }
+// Plain-text body: used for the Notion row's context and for the share fallback.
+function reportBody(desc, c, kind) {
+  return 'SCOUT CAMP TRACKER — ' + kind.toUpperCase() + '\n\n' +
+    kind + ': ' + (desc || '(nothing written)') + '\n\n' +
     '--- context (auto-captured) ---\n' +
     'Tab: ' + c.tab + '\n' +
-    'Camp filter: ' + c.camp + '  ·  Day: ' + c.day + '\n' +
+    'Trip filter: ' + c.camp + '  ·  Day: ' + c.day + '\n' +
     'Packing filters: ' + c.packPerson + ' / ' + c.packCat + '  ·  Gear: ' + c.gearCat + '\n' +
-    'Open item: ' + (c.openItem || '—') + '\n' +
+    'Open item: ' + (c.openItem || '—') + (c.openItemId ? ' (' + c.openItemId + ')' : '') + '\n' +
     'Unsynced writes: ' + c.pending + '  ·  Items loaded: ' + c.items + '\n' +
     (c.lastError
       ? 'LAST SAVE ERROR: ' + c.lastError.status + ' — ' + c.lastError.message +
@@ -2126,21 +2274,99 @@ function sendReport() {
     'When: ' + c.when + '\n' +
     'Device: ' + c.ua + '\n' +
     'Viewport: ' + c.viewport + '\n';
-  const subject = 'Scout Camp bug — ' + c.tab + (c.openItem ? (' · ' + c.openItem) : '');
+}
+// POST one report. Returns 'ok' | 'offline' | 'rejected' | 'not_set_up'.
+async function pushReport(rep) {
+  try {
+    const res = await apiFetch('/api/report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(rep),
+    });
+    if (res.ok) return 'ok';
+    if (res.status === 503 || res.status === 404) return 'not_set_up';
+    let detail = '';
+    try { const b = await res.json(); detail = b.message || b.error || ''; } catch(e) {}
+    lastWriteError = { status: res.status, message: 'Report: ' + detail, fields: 'report', when: new Date().toISOString() };
+    return 'rejected';
+  } catch(e) {
+    if (e.message === 'unauthorized') throw e;
+    return 'offline';
+  }
+}
+// Queued send: upload its picture first (if any), then the row.
+async function flushReport(op) {
+  if (op.photoKey && !op.report.photoUrl) {
+    const dataURL = await photoGet(op.photoKey);
+    if (dataURL) {
+      op.report.photoUrl = await uploadToCloudinary(dataURL);
+    }
+  }
+  const r = await pushReport(op.report);
+  if (r === 'ok' && op.photoKey) photoDel(op.photoKey).catch(() => {});
+  return r === 'not_set_up' ? 'rejected' : r;
+}
+async function sendReport() {
+  const desc = document.getElementById('reportText').value.trim();
+  if (!desc && !reportPhoto) { document.getElementById('reportText').focus(); toast('Write a line or add a picture first', 'warn'); return; }
+  const c = captureContext();
+  const kind = reportKind;
+  const rep = {
+    kind, text: desc, item: c.openItem || '', itemId: c.openItemId || '',
+    screen: c.tab, trip: c.camp, version: c.version,
+    context: reportBody(desc, c, kind), photoUrl: '',
+  };
+  const photo = reportPhoto;
+  const btn = document.getElementById('reportSendBtn');
+  btn.textContent = 'Sending…'; btn.disabled = true;
+  try {
+    let photoKey = null;
+    if (photo) {
+      try { rep.photoUrl = await uploadToCloudinary(photo); }
+      catch(e) {
+        if (e.message === 'unauthorized') return;
+        photoKey = 'report-' + Date.now();
+        await photoPut(photoKey, photo);
+      }
+    }
+    const r = photoKey ? 'offline' : await pushReport(rep);
+    if (r === 'ok') { closeReportSheet(); toast('Sent to Claude ✓'); return; }
+    if (r === 'not_set_up') {
+      if (photoKey) photoDel(photoKey).catch(() => {});
+      toast('Claude inbox not set up yet — opening share sheet', 'warn');
+      shareReport();
+      return;
+    }
+    if (r === 'rejected') { toast('Not sent' + writeErrorSummary() + ' — try Share another way', 'err'); return; }
+    queueAdd({ kind: 'report', report: rep, photoKey, tries: 0 });
+    closeReportSheet();
+    toast('Saved on phone — will send to Claude when online', 'warn');
+  } catch(e) {
+    if (e.message !== 'unauthorized') toast('Not sent — try Share another way', 'err');
+  } finally {
+    btn.textContent = 'Send to Claude'; btn.disabled = false;
+  }
+}
+// The old path: native share sheet (mail, messages, another AI), or mail.
+function shareReport() {
+  const desc = document.getElementById('reportText').value.trim();
+  const c = captureContext();
+  const kind = reportKind;
+  const body = reportBody(desc, c, kind);
+  const subject = 'Scout Camp ' + kind.toLowerCase() + ' — ' + c.tab + (c.openItem ? (' · ' + c.openItem) : '');
   closeReportSheet();
   if (navigator.share) {
     navigator.share({ title: subject, text: body }).catch(() => {});
   } else {
     location.href = 'mailto:' + REPORT_TO + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
   }
-  toast('Thanks — opening your share sheet');
 }
 
 // ── Fresh-pack reset (R4) ─────────────────────
 // Resets statuses back to Not packed for the active camp + chosen person,
 // keeping items, photos and details. For starting a new event cleanly.
 async function resetPacking(person) {
-  const camp = activeTag === 'Everything' ? 'all camps' : activeTag;
+  const camp = activeTag === 'Everything' ? 'all trips' : tagLabel(activeTag);
   let view = items.filter(matchTag);
   if (person !== 'Everyone') view = view.filter(i => i.assignedTo === person);
   const toReset = view.filter(i => i.status !== 'Not Started' || (i.qtyPacked || 0) > 0);
@@ -2177,18 +2403,26 @@ if ('serviceWorker' in navigator) {
   });
 }
 document.getElementById('cameraInput').addEventListener('change', handlePhotoCapture);
+document.getElementById('reportPhotoInput').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  await setReportPhoto(f);
+});
 
 // Paste an image (clipboard) onto the item whose sheet is open. Best-effort:
 // works on desktop/iPad with a keyboard; iOS Safari rarely fires paste for
 // images, so the 📷 Add photo button (Camera / Photo Library) stays the main path.
 document.addEventListener('paste', async (e) => {
-  if (!editingId) return;
+  if (!editingId && !reportIsOpen()) return;
   const data = e.clipboardData;
   if (!data || !data.items) return;
   for (const it of data.items) {
     if (it.type && it.type.indexOf('image') === 0) {
       const file = it.getAsFile();
-      if (file) { e.preventDefault(); await ingestPhoto(editingId, file); }
+      if (file) {
+        e.preventDefault();
+        if (reportIsOpen()) await setReportPhoto(file);
+        else await ingestPhoto(editingId, file);
+      }
       return;
     }
   }

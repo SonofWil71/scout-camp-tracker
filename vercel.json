@@ -3,6 +3,7 @@
   "builds": [
     { "src": "api/notion.js", "use": "@vercel/node" },
     { "src": "api/sign.js", "use": "@vercel/node" },
+    { "src": "api/report.js", "use": "@vercel/node" },
     { "src": "*.html", "use": "@vercel/static" },
     { "src": "*.json", "use": "@vercel/static" },
     { "src": "*.svg", "use": "@vercel/static" },
@@ -13,6 +14,7 @@
   "routes": [
     { "src": "/api/notion", "dest": "/api/notion.js" },
     { "src": "/api/sign", "dest": "/api/sign.js" },
+    { "src": "/api/report", "dest": "/api/report.js" },
     { "src": "/(.*)", "dest": "/$1" }
   ]
 }

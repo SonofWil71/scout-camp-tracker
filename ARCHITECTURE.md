@@ -14,6 +14,7 @@ Five files do everything. There is no framework and no build step — what is in
 | `index.html` | The entire app: markup, styling and logic in one file. |
 | `api/notion.js` | Server-side go-between for the Notion database. |
 | `api/sign.js` | Issues short-lived permission slips for photo uploads. |
+| `api/report.js` | Send to Claude: writes one row in the Notion "Scout Camp reports" inbox (needs `REPORTS_DATABASE_ID`; until set, the app falls back to the share sheet). |
 | `sw.js` | Service worker — makes it installable and keeps it working offline. |
 | `manifest.json` | Makes it behave like an app when added to a home screen. |
 

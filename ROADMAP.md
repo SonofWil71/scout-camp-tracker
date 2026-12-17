@@ -71,6 +71,15 @@ The reason S03 was closed. Mat's account of the first real use, 1–3 Aug:
 
 Net: the app proved out, but it doesn't yet close the loop between *what a camp requires* and *what goes in the bag* — that loop is K3 + K4.
 
+## 3.6 · Phase 5 — family trips and more people (Mat, 16–17 Dec)
+
+Built on branch `phase5-family-trips`, not yet live.
+- **People come from the data.** Anyone with items assigned shows up; "+ Add a person…" in the Assigned-to list adds someone new (e.g. Mum, Dad). Overview cards, packing pills, PDF and reset buttons are generated per person. Only people with items on the trip you're viewing are shown.
+- **Trips.** The filter is now "Trip". A family trip is a tag starting `Family: ` (shown as 🏠 Melbourne). "+ Family trip" starts one; new items go on the trip you're viewing.
+- **SCOUT marker.** Like ALL, but only for scout camps. Scout-only basics now tagged ALL (e.g. uniform) need retagging to SCOUT so they stay off family trips.
+- **Send to Claude.** The Report button (and a button on each item) sends a Problem / Idea / Question with an optional picture to a Notion reports inbox via `api/report.js`. Offline sends wait in the queue. Setup: create the reports database, share it with the app's Notion connection, set `REPORTS_DATABASE_ID` in Vercel.
+- **Layout.** Overview tiles are tappable; Save PDF and Reset sit at the top of the Packing screen.
+
 ## 4 · Open, not urgent
 
 - **Reset & Save-PDF placement (S05 feedback, Mat, 28 Aug).** The fresh-pack reset sits low on the Overview page and is easy to miss on a phone — Mat missed it and asked for a manual Notion reset instead. Proposal: a **per-cell pill row inside each child's cell and the Shared cell — "Save as PDF" and "Reset"** — so every person's snapshot detail and actions live together in their own cell.
