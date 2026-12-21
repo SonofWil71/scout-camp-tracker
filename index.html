@@ -672,6 +672,20 @@
         <button class="qty-btn" onclick="sheetQtyNeedAdj(1)">+</button>
       </div>
     </div>
+    <div class="sheet-field" id="sheetWashWrap">
+      <div class="sheet-label">Wash &amp; re-wear</div>
+      <div class="add-row">
+        <div style="flex:1">
+          <div class="sheet-note">Wears before a wash</div>
+          <select class="sheet-select" id="sheetWears" onchange="refreshTripNeed()"></select>
+        </div>
+        <div style="flex:1">
+          <div class="sheet-note">Days needed (blank = every day)</div>
+          <input class="add-input" id="sheetDaysWorn" type="number" min="1" max="60" inputmode="numeric" oninput="refreshTripNeed()">
+        </div>
+      </div>
+      <div class="sheet-note" id="sheetTripNeed" style="margin-top:6px"></div>
+    </div>
     <div class="sheet-field toggle-row" id="sheetNIWrap">
       <div class="sheet-label" style="margin:0">Name inscribed on item</div>
       <input type="checkbox" id="sheetNI">
@@ -718,6 +732,7 @@
 <script>
 // ── State ─────────────────────────────────────
 let items        = [];
+let tripRows     = [];   // one "Trip settings" row per trip (Category = Trip)
 let currentTab   = 'overview';
 // Filters persist per device so the app reopens where you left it.
 const lsGet = (k, def) => { try { return localStorage.getItem(k) ?? def; } catch(e){ return def; } };
@@ -732,7 +747,7 @@ let pendingPhotoId   = null;
 let photoCache       = {};
 let photoCacheLoaded = false;
 let _photoDB         = null;
-const APP_VERSION    = 'v6-p5';
+const APP_VERSION    = 'v6-p5b';
 
 // ── Notion property extractor ─────────────────
 function prop(page, name) {
@@ -768,6 +783,8 @@ function parse(page) {
     verdict:    prop(page, 'Meal Verdict') || '',
     prep:       prop(page, 'Prep') || [],
     tags:       prop(page, 'Tags') || [],
+    wears:      prop(page, 'Wears per wash'),   // null = default from the name
+    daysWorn:   prop(page, 'Days worn'),        // null = every day
   };
 }
 
@@ -809,7 +826,10 @@ async function loadData() {
     if (!res.ok) throw new Error(res.statusText);
     const pages = await res.json();
     checkSchema(pages[0]);
-    items = pages.map(parse).filter(i => !i.archived);
+    const rows = pages.map(parse).filter(i => !i.archived);
+    // Category "Trip" rows hold a trip's settings (days to pack for), not gear.
+    tripRows = rows.filter(i => i.category === 'Trip');
+    items    = rows.filter(i => i.category !== 'Trip');
     if (!photoCacheLoaded) await preloadPhotos();
     setSyncState('ok');
     renderAll();
@@ -1170,6 +1190,7 @@ function extraTrips() { try { return JSON.parse(localStorage.getItem('extraTrips
 function campTags() {
   const set = new Set(BASE_TAGS);
   items.forEach(i => (i.tags || []).forEach(t => { if (t && !MARKER_TAGS.includes(t)) set.add(t); }));
+  tripRows.forEach(r => (r.tags || []).forEach(t => { if (t && !MARKER_TAGS.includes(t)) set.add(t); }));
   extraTrips().forEach(t => set.add(t));
   // Scout camps first, then family trips.
   const all = [...set];
@@ -1471,7 +1492,9 @@ function itemCard(item) {
   const crit  = item.category === 'Safety' && (item.status === 'Not Started' || item.status === 'Missing');
   const parts = [];
   if (item.weight > 0)     parts.push(item.weight + 'g');
-  if (item.qtyNeeded > 1)  parts.push(item.qtyPacked + '/' + item.qtyNeeded + ' packed');
+  const tc = tripCalc(item);
+  if (tc)                  parts.push('🧺 ' + (tc.take > 1 ? item.qtyPacked + '/' + tc.take + ' packed' : 'take 1'));
+  else if (item.qtyNeeded > 1) parts.push(item.qtyPacked + '/' + item.qtyNeeded + ' packed');
   if (item.day && item.day !== 'All Days') parts.push(item.day);
   const meta = parts.join(' · ');
   const card = `<div class="item-card${crit?' critical':''}" onclick="${cardTap(item.id)}">
@@ -1513,7 +1536,7 @@ function renderOverview() {
 
   function pStats(arr) {
     const n = arr.length, done = arr.filter(i=>i.status==='Packed'||i.status==='Confirmed').length;
-    const kg = arr.reduce((s,i)=>s+(i.weight||0)*(i.qtyNeeded||1),0);
+    const kg = arr.reduce((s,i)=>s+(i.weight||0)*needFor(i),0);
     return { n, done, p: n?Math.round(done/n*100):0, kg:(kg/1000).toFixed(1) };
   }
 
@@ -1617,6 +1640,7 @@ ${tagFilterRow()}
 <div class="filter-row">
   ${cats.map(c=>`<div class="pill${packCat===c?' active':''}" onclick="setPackCat('${c}')">${c}</div>`).join('')}
 </div>
+${washBar()}
 <div class="report-row">
   <button class="report-btn" onclick="exportReport(${jsq(packPerson==='All'?'Everyone':packPerson)})">📄 Save PDF${packPerson==='All'?'':' ('+esc(packPerson)+')'}</button>
   <button class="report-btn" onclick="resetPacking(${jsq(packPerson==='All'?'Everyone':packPerson)})">↺ Reset${packPerson==='All'?' all':' '+esc(packPerson)}</button>
@@ -1700,6 +1724,84 @@ ${tagFilterRow()}
 </div>
 ${pool.length ? pool.map(itemCard).join('') : emptyState('⛺','No shared gear','Tap + to add shared gear for the patrol.')}
 <div style="height:8px"></div>`;
+}
+
+// ── Wash & re-wear (family trips) ─────────────
+// A trip can say how many days of clothes to pack before washing (its
+// "Trip settings" row, Qty Needed = days). Each clothing item then needs
+// ceil(days worn / wears before a wash), so you pack for the wash cycle,
+// not one outfit per day. Items worn once for the whole trip (jumper,
+// jacket, shoes, swimmers…) need 1. Trips without the setting — scout
+// camps — keep using each item's own Qty needed.
+function wearsDefault(name) {
+  const n = String(name || '').toLowerCase();
+  if (/swim|rash|board ?short|bather|cozzie|togs|jumper|hoodie|jacket|fleece|coat|cardigan|beanie|\bhat\b|\bcap\b|glove|scarf|woggle|shoe|thong|sandal|boot|poncho|sunn|sunglass|towel|belt/.test(n)) return 0;
+  if (/underwear|undies|\bbra\b|sock|\bbriefs?\b|boxers/.test(n)) return 1;
+  if (/sleep|pyjama|pajama|\bpjs?\b|thermal/.test(n)) return 3;
+  if (/short/.test(n)) return 2;
+  if (/pant|jean|trouser|legging|tracksuit|track pants/.test(n)) return 3;
+  if (/shirt|\btee\b|t-shirt|\btop\b|blouse|singlet|polo|dress/.test(n)) return 2;
+  return null;                       // not counted — uses its own Qty needed
+}
+function wearsFor(item) {
+  return (item.wears !== null && item.wears !== undefined) ? item.wears : wearsDefault(item.name);
+}
+function tripRowFor(tag) { return tripRows.find(r => (r.tags || []).includes(tag)) || null; }
+function tripDays() {
+  if (activeTag === 'Everything') return 0;
+  const r = tripRowFor(activeTag);
+  return r ? (r.qtyNeeded || 0) : 0;
+}
+// { take, wears, worn, days } when the active trip works out this item, else null.
+function tripCalc(item) {
+  const days = tripDays();
+  if (!days || item.category !== 'Clothing') return null;
+  const w = wearsFor(item);
+  if (w === null || w === undefined) return null;
+  const worn = Math.min(days, item.daysWorn > 0 ? item.daysWorn : days);
+  const take = w === 0 ? 1 : Math.max(1, Math.ceil(worn / w));
+  return { take, wears: w, worn, days };
+}
+function needFor(item) { const c = tripCalc(item); return c ? c.take : (item.qtyNeeded || 1); }
+function washBar() {
+  if (activeTag === 'Everything') return '';
+  const d = tripDays();
+  return `<div class="report-row"><button class="report-btn" onclick="setTripDays()">🧺 ${d
+    ? `Packing ${d} days of clothes, then wash · Change`
+    : 'Set days of clothes to pack (wash &amp; re-wear)'}</button></div>`;
+}
+async function setTripDays() {
+  if (activeTag === 'Everything') return;
+  const row = tripRowFor(activeTag);
+  const cur = row ? (row.qtyNeeded || '') : '';
+  const raw = prompt('How many days of clothes to pack before you wash, for ' + tagLabel(activeTag) +
+    '?\n(For example 7. Leave blank to switch it off and use each item\'s own Qty needed.)', cur);
+  if (raw === null) return;
+  const t = raw.trim();
+  const days = t === '' ? 0 : parseInt(t, 10);
+  if (isNaN(days) || days < 0 || days > 60) { alert('Please enter a number of days, like 7.'); return; }
+  if (row) {
+    row.qtyNeeded = days;
+    renderAll();
+    savePatch(row.id, { 'Qty Needed': { number: days } }, days ? 'Packing ' + days + ' days' : 'Wash counts off');
+    return;
+  }
+  if (!days) return;
+  try {
+    await createItem({
+      'Item Name':   { title: [{ text: { content: 'Trip settings — ' + tagLabel(activeTag).replace(/^🏠 /, '') } }] },
+      'Category':    { select: { name: 'Trip' } },
+      'Assigned To': { select: { name: 'Shared' } },
+      'Status':      { select: { name: 'Not Started' } },
+      'Qty Needed':  { number: days },
+      'Tags':        { multi_select: [{ name: activeTag }] },
+    });
+    toast('Packing ' + days + ' days of clothes ✓');
+    await loadData();
+  } catch (e) {
+    console.error('Trip settings save failed', e);
+    alert('Could not save — check your connection and try again.');
+  }
 }
 
 // ── Tag filter ────────────────────────────────
@@ -1967,6 +2069,7 @@ function openSheetById(id) {
   document.getElementById('sheetContents').value = item.contents || '';
 
   document.getElementById('sheetVerdict').value = item.verdict || '';
+  fillWashFields(item);
   refreshSheetFoodFields();
   syncQtyPackedRow();
   sheetSnapshot = readSheet();     // baseline, so Save can send only what changed
@@ -2005,7 +2108,53 @@ function readSheet() {
     day:       document.getElementById('sheetDay').value,
     meal:      document.getElementById('sheetMealSel').value,
     verdict:   document.getElementById('sheetVerdict').value,
+    wears:     document.getElementById('sheetWears').value,
+    daysWorn:  document.getElementById('sheetDaysWorn').value.trim(),
   };
+}
+// Wash & re-wear fields in the edit sheet.
+function wearsLabel(w) {
+  return w === null || w === undefined ? 'not counted' : w === 0 ? 'one for the trip' : w + (w === 1 ? ' wear' : ' wears');
+}
+function fillWashFields(item) {
+  const sel = document.getElementById('sheetWears');
+  const def = wearsDefault(item.name);
+  sel.innerHTML = `<option value="">Auto (${wearsLabel(def)})</option>` +
+    [1,2,3,4,5].map(n => `<option value="${n}">${n}</option>`).join('') +
+    '<option value="0">One for the whole trip</option>';
+  sel.value = (item.wears === null || item.wears === undefined) ? '' : String(item.wears);
+  document.getElementById('sheetDaysWorn').value = item.daysWorn > 0 ? item.daysWorn : '';
+  refreshTripNeed();
+}
+// The item as the sheet currently describes it, for the trip calculation.
+function sheetDraftItem() {
+  const w = document.getElementById('sheetWears').value;
+  const d = parseInt(document.getElementById('sheetDaysWorn').value, 10);
+  return {
+    name: document.getElementById('sheetName').value,
+    category: document.getElementById('sheetCat').value,
+    wears: w === '' ? null : parseInt(w, 10),
+    daysWorn: d > 0 ? d : null,
+    qtyNeeded: parseInt(document.getElementById('sheetQtyNeed').textContent) || 1,
+  };
+}
+function sheetNeed() {
+  const c = tripCalc(sheetDraftItem());
+  return c ? c.take : (parseInt(document.getElementById('sheetQtyNeed').textContent) || 1);
+}
+function refreshTripNeed() {
+  const el = document.getElementById('sheetTripNeed');
+  if (!el) return;
+  const days = tripDays();
+  const c = tripCalc(sheetDraftItem());
+  if (!days) el.textContent = activeTag === 'Everything'
+    ? 'Pick a trip to see how many to pack.'
+    : 'Set the days of clothes to pack (🧺 on the Packing screen) to work this out for ' + tagLabel(activeTag) + '.';
+  else if (!c) el.textContent = 'Not counted for this trip — uses Qty needed above.';
+  else el.textContent = 'On ' + tagLabel(activeTag) + ' (' + days + ' days before washing): take ' + c.take +
+    (c.wears ? ' — worn ' + c.worn + ' day' + (c.worn > 1 ? 's' : '') + ', ' + wearsLabel(c.wears) + ' each.' : ' — one does the whole trip.') +
+    ' Qty needed above stays for scout camps.';
+  if (document.getElementById('sheetQtyWrap')) syncQtyPackedRow();
 }
 
 // Show/hide the Food-only fields as the category is changed in the sheet.
@@ -2016,6 +2165,8 @@ function refreshSheetFoodFields() {
   document.getElementById('sheetVerdictWrap').style.display = isFood ? 'block' : 'none';
   document.getElementById('sheetDupWrap').style.display     = isFood ? 'block' : 'none';
   document.getElementById('sheetNIWrap').style.display      = isFood ? 'none'  : 'flex';
+  document.getElementById('sheetWashWrap').style.display    = document.getElementById('sheetCat').value === 'Clothing' ? 'block' : 'none';
+  refreshTripNeed();
   document.querySelector('#sheetContentsWrap .sheet-label').textContent =
     isFood ? 'Ingredients' : 'Contents (kit / set)';
 }
@@ -2042,7 +2193,7 @@ function sheetQtyNeedAdj(d) {
 // "Qty packed" only makes sense when more than one is needed — and Qty needed
 // is now editable, so this has to follow it live.
 function syncQtyPackedRow() {
-  const need = parseInt(document.getElementById('sheetQtyNeed').textContent) || 1;
+  const need = sheetNeed();
   document.getElementById('sheetQtyWrap').style.display = need > 1 ? 'block' : 'none';
   document.getElementById('sheetQtyNeeded').textContent = 'of ' + need + ' needed';
   const packedEl = document.getElementById('sheetQtyVal');
@@ -2093,7 +2244,7 @@ async function archiveItem() {
 function adjustQty(delta) {
   const item = items.find(i=>i.id===editingId);
   // cap against the value currently in the sheet, not the saved one
-  const max  = parseInt(document.getElementById('sheetQtyNeed').textContent) || 1;
+  const max  = sheetNeed();
   const el   = document.getElementById('sheetQtyVal');
   el.textContent = Math.max(0, Math.min(max, parseInt(el.textContent)+delta));
 }
@@ -2108,7 +2259,7 @@ async function saveSheet() {
   const contents  = document.getElementById('sheetContents').value.trim();
   const now  = readSheet();
   const was  = sheetSnapshot || {};
-  now.qtyPacked = Math.min(now.qtyPacked, now.qtyNeeded);
+  now.qtyPacked = Math.min(now.qtyPacked, sheetNeed());
   const isFood  = now.cat === 'Food';
   const changed = k => now[k] !== was[k];
 
@@ -2123,6 +2274,9 @@ async function saveSheet() {
   if (changed('cat'))           payload['Category']       = { select: { name: now.cat } };
   if (changed('ni'))            payload['Name Inscribed'] = { checkbox: now.ni };
   if (changed('tags'))          payload['Tags']           = { multi_select: [...sheetTagsSel].map(t => ({ name: t })) };
+  const numOrNull = v => v === '' ? null : parseInt(v, 10);
+  if (changed('wears'))         payload['Wears per wash'] = { number: numOrNull(now.wears) };
+  if (changed('daysWorn'))      payload['Days worn']      = { number: now.daysWorn === '' ? null : Math.max(1, parseInt(now.daysWorn, 10) || 1) };
   if (changed('notes'))         payload['Notes']          = { rich_text: notes    ? [{ text: { content: notes } }]    : [] };
   if (changed('contents'))      payload['Contents']       = { rich_text: contents ? [{ text: { content: contents } }] : [] };
   if (isFood) {
@@ -2140,6 +2294,8 @@ async function saveSheet() {
   item.status = now.status; item.qtyPacked = now.qtyPacked; item.qtyNeeded = now.qtyNeeded;
   item.assignedTo = now.who; item.category = now.cat; item.nameInscribed = now.ni;
   item.tags = [...sheetTagsSel];
+  item.wears = numOrNull(now.wears);
+  item.daysWorn = now.daysWorn === '' ? null : (parseInt(now.daysWorn, 10) || null);
   if (isFood) { item.day = now.day; item.meal = now.meal; item.prep = [...sheetPrepSel]; item.verdict = now.verdict; }
 
   closeSheet();
@@ -2157,11 +2313,12 @@ function exportReport(person) {
   const missing = view.filter(i => i.status === 'Missing');
   // Record shows only what is actually packed; weight reflects packed items.
   // Missing is retained as a safety flag (items known to be absent).
-  const kg = (packed.reduce((s,i) => s + (i.weight||0)*(i.qtyNeeded||1), 0) / 1000).toFixed(1);
+  const kg = (packed.reduce((s,i) => s + (i.weight||0)*needFor(i), 0) / 1000).toFixed(1);
 
   const prItem = i => {
     const photo = i.photoUrl || photoCache[i.id] || '';
-    const qty = i.qtyNeeded > 1 ? ` · ${i.qtyPacked}/${i.qtyNeeded}` : '';
+    const need = needFor(i);
+    const qty = need > 1 ? ` · ${i.qtyPacked}/${need}` : '';
     return `<div class="pr-item">
       ${photo ? `<img class="pr-thumb" src="${photo}" alt="">` : '<div class="pr-noimg"></div>'}
       <div class="pr-info">

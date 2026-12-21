@@ -79,6 +79,7 @@ Built on branch `phase5-family-trips`, not yet live.
 - **SCOUT marker.** Like ALL, but only for scout camps. Scout-only basics now tagged ALL (e.g. uniform) need retagging to SCOUT so they stay off family trips.
 - **Send to Claude.** The Report button (and a button on each item) sends a Problem / Idea / Question with an optional picture to a Notion reports inbox via `api/report.js`. Offline sends wait in the queue. Setup: create the reports database, share it with the app's Notion connection, set `REPORTS_DATABASE_ID` in Vercel.
 - **Layout.** Overview tiles are tappable; Save PDF and Reset sit at the top of the Packing screen.
+- **Wash & re-wear (Mat, 20–21 Dec, Melbourne trip).** A trip can set "days of clothes to pack before washing" (🧺 on Packing; stored as a Category "Trip" row, Qty Needed = days). Clothing then shows "take N" = days worn ÷ wears before a wash, rounded up. Per item: "Wears per wash" (blank = default from the name: underwear/socks 1, shirts/shorts 2, pants/sleepwear 3; jumpers, jackets, hats, shoes, swimmers = one for the trip) and "Days worn" (blank = every day). Trips without the setting (scout camps) keep each item's Qty needed.
 
 ## 4 · Open, not urgent
 
